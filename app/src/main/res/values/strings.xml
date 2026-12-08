@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">AirBridge</string>
+    <string name="control_name">AirBridge game control</string>
+    <string name="control_desc">Lets you tap, swipe, type and go back on this phone from the GTA VI in-game phone while AirBridge streams the screen there. It only acts on input from the game and reads nothing else.</string>
 </resources>

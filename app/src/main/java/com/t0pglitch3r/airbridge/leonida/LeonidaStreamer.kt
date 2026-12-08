@@ -74,7 +74,7 @@ class LeonidaStreamer(
 
     fun start() {
         // The game's phone screen is small; ~720 px on the long side is plenty and keeps the phone cool.
-        val scale = minOf(1.0, 720.0 / maxOf(screenW, screenH))
+        val scale = minOf(1.0, 960.0 / maxOf(screenW, screenH))
         val w = ((screenW * scale).toInt() / 2) * 2
         val h = ((screenH * scale).toInt() / 2) * 2
         val t = HandlerThread("leonida-capture").also { it.start() }
@@ -105,7 +105,8 @@ class LeonidaStreamer(
             val sink = LeonidaFeed.rawSink
             // Nobody looking: skip all the work (this is what made the phone stutter).
             if (!running || (sink == null && !LeonidaFeed.watched)) return
-            if (now - lastFrameAt < 1000 / FPS) return
+            // the phone server takes frames fast; the PC route (MJPEG through a browser) can't use more than ~12
+            if (now - lastFrameAt < 1000 / (if (sink != null) RAW_FPS else FPS)) return
             lastFrameAt = now
             val bmp = copier.copy(img)
             val rowPixels = bmp.width
@@ -153,5 +154,6 @@ class LeonidaStreamer(
     companion object {
         const val BEACON_PORT = 9051
         const val FPS = 12
+        const val RAW_FPS = 30
     }
 }

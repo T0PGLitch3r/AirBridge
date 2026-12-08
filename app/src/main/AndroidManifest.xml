@@ -56,5 +56,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Web page renderer for a game console on the local network" />
         </service>
+        <service
+            android:name=".leonida.ControlService"
+            android:exported="true"
+            android:label="@string/control_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/control_service" />
+        </service>
     </application>
 </manifest>

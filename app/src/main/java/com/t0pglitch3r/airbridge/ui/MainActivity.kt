@@ -18,6 +18,7 @@ import com.google.android.material.button.MaterialButton
 import com.t0pglitch3r.airbridge.service.CastService
 import com.t0pglitch3r.airbridge.leonida.LeonidaWebService
 import com.t0pglitch3r.airbridge.leonida.Ps5Ftp
+import com.t0pglitch3r.airbridge.leonida.PhoneControl
 import kotlinx.coroutines.launch
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -117,6 +118,37 @@ class MainActivity : AppCompatActivity() {
             ) micForLeonida.launch(Manifest.permission.RECORD_AUDIO)
             else askLeonidaCapture()
         }
+        val fitBtn = findViewById<MaterialButton>(R.id.btnFit)
+        fun showFit() { fitBtn.text = "Picture: ${PhoneControl.fit.label}" }
+        showFit()
+        fitBtn.setOnClickListener {
+            val all = PhoneControl.Fit.values()
+            PhoneControl.fit = all[(PhoneControl.fit.ordinal + 1) % all.size]
+            showFit()
+        }
+        findViewById<MaterialButton>(R.id.btnControl).setOnClickListener {
+            if (PhoneControl.available) toast("Game control is on. In the game: tap and drag on the picture, scroll with the stick, Back = phone back, Home = leave")
+            else com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Control this phone from the game")
+                .setMessage("Android only lets an app tap and type on your phone through an accessibility service, so you switch it on once:\n\n" +
+                        "1. Tap Open settings, find \"AirBridge game control\" (under Downloaded apps) and turn it on.\n" +
+                        "2. If Android says it's a restricted setting: open AirBridge's App info, tap ⋮ (top right) > Allow restricted settings, then try again.\n\n" +
+                        "It only acts on what you do in the game.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                .setNeutralButton("App info") { _, _ ->
+                    startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", packageName, null)))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.switchCompat).apply {
+            isChecked = PhoneControl.compatPicture
+            setOnCheckedChangeListener { _, on -> PhoneControl.compatPicture = on }
+        }
+
         val serverBtn = findViewById<MaterialButton>(R.id.btnServer)
         val serverInfo = findViewById<TextView>(R.id.serverInfo)
         val serverHint = serverInfo.text
@@ -186,6 +218,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStart() { super.onStart(); discovery.start() }
+
+    override fun onResume() {
+        super.onResume()
+        findViewById<MaterialButton>(R.id.btnControl).text =
+            if (PhoneControl.available) "Control the phone from the game: on ✓" else "Control the phone from the game: off (tap to set up)"
+    }
     override fun onStop() { discovery.stop(); super.onStop() }
 
     private fun open(d: AirPlayDevice) {

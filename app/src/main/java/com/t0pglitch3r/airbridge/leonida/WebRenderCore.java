@@ -68,6 +68,7 @@ public final class WebRenderCore {
     // frames
     private final Object frameLock = new Object();
     private int[] latest; private int latestW, latestH;
+    private byte[] latestJpeg; // a ready-made whole-screen JPEG (phone screen, Android's fast encoder)
     private int[] ref; private boolean forceFull = true;
     private int seq;
     private final ArrayDeque<int[]> inflight = new ArrayDeque<>(); // {seq}
@@ -105,6 +106,11 @@ public final class WebRenderCore {
     /** A new picture of the page (ARGB, must be the viewport size; others are ignored). */
     public void submitFrame(int[] argb, int w, int h) {
         synchronized (frameLock) { latest = argb; latestW = w; latestH = h; frameLock.notifyAll(); }
+    }
+
+    /** A whole-screen picture already encoded as a baseline JPEG of exactly w x h. */
+    public void submitJpeg(byte[] jpegBytes, int w, int h) {
+        synchronized (frameLock) { latestJpeg = jpegBytes; latest = null; latestW = w; latestH = h; frameLock.notifyAll(); }
     }
 
     /** Send the next frame whole (the picture source changed). */
@@ -283,17 +289,32 @@ public final class WebRenderCore {
 
     private void pumpLoop() {
         while (running) {
-            int[] px; int w, h; boolean full; Session s;
+            int[] px; int w, h; boolean full; Session s; byte[] ready;
             synchronized (frameLock) {
-                while (running && (sess == null || latest == null || inflight.size() >= MAX_INFLIGHT)) {
+                while (running && (sess == null || (latest == null && latestJpeg == null) || inflight.size() >= MAX_INFLIGHT)) {
                     try { frameLock.wait(500); } catch (InterruptedException e) { return; }
                 }
                 if (!running) return;
                 long gap = lastSend + 1000 / fps - System.currentTimeMillis();
                 if (gap > 0) { try { frameLock.wait(gap); } catch (InterruptedException e) { return; } continue; }
                 px = latest; w = latestW; h = latestH; latest = null; full = forceFull; s = sess;
+                ready = latestJpeg; latestJpeg = null;
             }
             if (s == null || w != vw || h != vh) continue;
+            if (ready != null) { // whole screen, already a JPEG
+                try {
+                    int mySeq; synchronized (frameLock) { mySeq = ++seq; }
+                    ByteBuffer b = ByteBuffer.allocate(8 + 12 + ready.length).order(ByteOrder.LITTLE_ENDIAN);
+                    b.putInt(mySeq).putShort((short) 1).putShort((short) 1);
+                    b.putShort((short) 0).putShort((short) 0).putShort((short) w).putShort((short) h).putInt(ready.length).put(ready);
+                    s.send(msg(S_FRAME, b.array()));
+                    synchronized (frameLock) {
+                        ref = null; forceFull = false; lastSend = System.currentTimeMillis();
+                        inflight.addLast(new int[]{mySeq});
+                    }
+                } catch (IOException ignored) {}
+                continue;
+            }
             try {
                 List<int[]> rects;
                 int[] r0 = ref;

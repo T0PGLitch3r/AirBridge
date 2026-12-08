@@ -22,16 +22,42 @@ import java.util.concurrent.Executors
  *   /live/index.m3u8    -> live screen-mirroring playlist
  *   /live/segN.ts       -> live segments
  */
-private const val LEONIDA_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+/** The page the PC server's browser shows in the game: the phone screen, and clicks on it go back to the phone. */
+private fun leonidaPage(): String {
+    val fit = com.t0pglitch3r.airbridge.leonida.PhoneControl.fit.css
+    val key = com.t0pglitch3r.airbridge.leonida.PhoneControl.webKey
+    return """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Phone screen</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
-img{display:block;width:100%;height:100%;object-fit:contain}
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none}
+img{display:block;width:100%;height:100%;object-fit:$fit;-webkit-user-drag:none}
 #w{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#888;font:16px sans-serif;text-align:center;padding:24px}</style>
 </head><body><div id="w">Waiting for the phone…</div>
-<img id="s" alt="" onload="document.getElementById('w').style.display='none'"
+<img id="s" alt="" draggable="false" onload="document.getElementById('w').style.display='none'"
  onerror="setTimeout(function(){location.reload()},2000)" src="/leonida/stream.mjpeg">
+<script>
+(function(){
+var img=document.getElementById('s'),FIT='$fit',K='$key',down=false,lastMove=0;
+function norm(e){var r=img.getBoundingClientRect(),iw=img.naturalWidth,ih=img.naturalHeight;if(!iw)return null;
+ var x=e.clientX-r.left,y=e.clientY-r.top;
+ if(FIT==='fill')return[x/r.width,y/r.height];
+ var s=FIT==='cover'?Math.max(r.width/iw,r.height/ih):Math.min(r.width/iw,r.height/ih),dw=iw*s,dh=ih*s;
+ var nx=(x-(r.width-dw)/2)/dw,ny=(y-(r.height-dh)/2)/dh;
+ return(nx<0||ny<0||nx>1||ny>1)?null:[nx,ny];}
+function send(t,p,extra){if(!p&&t!=='u')return;
+ var q='/leonida/input?k='+K+'&t='+t+(p?'&x='+p[0].toFixed(4)+'&y='+p[1].toFixed(4):'')+(extra||'');
+ try{fetch(q,{method:'POST',keepalive:true}).catch(function(){});}catch(_){}}
+addEventListener('pointerdown',function(e){down=true;send('d',norm(e));e.preventDefault();});
+addEventListener('pointermove',function(e){if(!down)return;var n=Date.now();if(n-lastMove<30)return;lastMove=n;send('m',norm(e));});
+addEventListener('pointerup',function(e){if(!down)return;down=false;send('u',norm(e));});
+addEventListener('pointercancel',function(){if(down){down=false;send('u',null);}});
+addEventListener('wheel',function(e){var r=img.getBoundingClientRect();
+ send('w',norm(e),'&dy='+(e.deltaY/r.height).toFixed(4)+'&dx='+(e.deltaX/r.width).toFixed(4));e.preventDefault();},{passive:false});
+addEventListener('contextmenu',function(e){e.preventDefault();});
+})();
+</script>
 </body></html>"""
+}
 
 class MediaServer {
     private lateinit var server: ServerSocket
@@ -115,7 +141,11 @@ class MediaServer {
                         else sendBytes(out, 200, "video/mp2t", data, head)
                     }
                     path == "/leonida" || path == "/leonida/" -> sendBytes(out, 200, "text/html; charset=utf-8",
-                        LEONIDA_PAGE.toByteArray(), head, extra = "Cache-Control: no-cache\r\n")
+                        leonidaPage().toByteArray(), head, extra = "Cache-Control: no-cache\r\n")
+                    path == "/leonida/input" -> {
+                        leonidaInput(parts[1].substringAfter('?', ""))
+                        sendBytes(out, 200, "text/plain", "ok".toByteArray(), head)
+                    }
                     path == "/leonida/stream.mjpeg" -> serveMjpeg(out, head)
                     path.startsWith("/m/") -> serveFile(out, path.removePrefix("/m/").substringBefore('.'), headers["range"], head)
                     else -> sendBytes(out, 404, "text/plain", "not found".toByteArray(), head)
@@ -123,6 +153,20 @@ class MediaServer {
             } catch (e: Exception) {
                 Log.d("MediaServer", "request ended: ${e.message}")
             }
+        }
+    }
+
+    /** Taps / drags / scrolls from the page in the game (through the PC server) -> the phone. */
+    private fun leonidaInput(query: String) {
+        val q = query.split('&').mapNotNull { kv -> kv.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        val pc = com.t0pglitch3r.airbridge.leonida.PhoneControl
+        if (q["k"] != pc.webKey || !LeonidaFeed.active) return
+        val p = q["x"]?.toFloatOrNull()?.let { x -> q["y"]?.toFloatOrNull()?.let { y -> android.graphics.PointF(x, y) } }
+        when (q["t"]) {
+            "d" -> p?.let { pc.press(it) }
+            "m" -> p?.let { pc.move(it) }
+            "u" -> pc.release(p)
+            "w" -> p?.let { pc.wheel(it, q["dy"]?.toFloatOrNull() ?: 0f, q["dx"]?.toFloatOrNull() ?: 0f) }
         }
     }
 

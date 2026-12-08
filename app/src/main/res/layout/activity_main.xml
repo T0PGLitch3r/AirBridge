@@ -38,6 +38,21 @@
             android:checked="true"
             android:text="Silence the phone's speaker (sound plays in the game)"
             android:textColor="@color/text_dim" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnFit"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Picture: Stretch to fill" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnControl"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Control the phone from the game: off" />
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchCompat"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="Compatible picture (only if the game shows a black screen)"
+            android:textColor="@color/text_dim" />
 
         <View
             android:layout_width="match_parent" android:layout_height="1dp"

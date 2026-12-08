@@ -9,7 +9,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Rect
 import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.IBinder
@@ -46,7 +45,7 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         if (core != null) return START_NOT_STICKY
         goForeground()
         try {
-            val c = WebRenderCore(token(this), PORT, 15, 75, this)
+            val c = WebRenderCore(token(this), PORT, 24, 75, this)
             c.start()
             core = c
         } catch (e: Exception) {
@@ -107,7 +106,11 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         val p = page ?: return
         val st = WebRenderCore.State()
         if (phoneMode) {
-            st.url = "AirBridge phone screen"; st.title = "Phone screen"; st.back = true
+            st.url = "AirBridge phone screen"
+            st.title = if (PhoneControl.available) "Phone screen (tap to control, Back = phone back, Home = leave)"
+            else "Phone screen (turn on AirBridge game control on the phone to tap it)"
+            st.back = true
+            st.editing = PhoneControl.editing; st.password = PhoneControl.password; st.value = PhoneControl.editValue
         } else {
             st.url = p.shownUrl(); st.title = p.title()
             st.loading = p.loading; st.load = p.progress.coerceIn(0, 1000)
@@ -127,13 +130,33 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
     }
 
     override fun onPointer(type: Int, button: Int, x: Int, y: Int, dx: Int, dy: Int) {
-        if (phoneMode) return
+        if (phoneMode) { phonePointer(type, x, y, dx, dy); return }
         main.post { page?.pointer(type, x, y, dx, dy) }
     }
 
-    override fun onKey(key: Int) { if (!phoneMode) main.post { page?.key(key) } }
+    override fun onKey(key: Int) { if (phoneMode) PhoneControl.key(key) else main.post { page?.key(key) } }
 
-    override fun onText(text: String) { if (!phoneMode) main.post { page?.text(text) } }
+    override fun onText(text: String) { if (phoneMode) PhoneControl.setText(text) else main.post { page?.text(text) } }
+
+    @Volatile private var frameW = 0
+    @Volatile private var frameH = 0
+
+    /** The game's cursor on the phone picture -> real taps, drags and scrolls on this phone. */
+    private fun phonePointer(type: Int, x: Int, y: Int, dx: Int, dy: Int) {
+        val sw = frameW; val sh = frameH
+        if (sw == 0 || !PhoneControl.available) return
+        val p = PhoneControl.toPhone(x, y, vw, vh, sw, sh)
+        when (type) {
+            2 -> p?.let { PhoneControl.press(it) }
+            1 -> p?.let { PhoneControl.move(it) }
+            3 -> PhoneControl.release(p)
+            4 -> p?.let {
+                val (src, dst) = PhoneControl.rects(sw, sh, vw, vh)
+                // the wheel moves the game's picture by dy pixels: the same distance on the phone
+                PhoneControl.wheel(it, dy.toFloat() / dst.height() * src.height() / sh, dx.toFloat() / dst.width() * src.width() / sw)
+            }
+        }
+    }
 
     override fun onNav(key: Int, text: String) {
         main.post {
@@ -141,7 +164,9 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
             if (phoneMode) {
                 when (key) {
                     1 -> { exitPhoneMode(home = false); p.go(text) }
-                    2, 6 -> exitPhoneMode(home = key == 6)
+                    2 -> if (PhoneControl.available) PhoneControl.back() else exitPhoneMode(home = false)
+                    6 -> exitPhoneMode(home = true)
+                    4 -> core?.requestFull()
                 }
                 return@post
             }
@@ -179,23 +204,31 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         pushState()
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         var out: Bitmap? = null
+        val jpeg = java.io.ByteArrayOutputStream(96 * 1024)
         var lastAt = 0L
+        PhoneControl.onEditChange = { main.post { if (phoneMode) pushState() } }
         LeonidaFeed.rawSink = sink@{ src, sw, sh ->
-            // capture thread: scale the phone screen into the game phone's viewport, letterboxed
+            // capture thread: fit the phone screen into the game phone's screen (stretch / zoom / fit)
             val now = System.currentTimeMillis()
             if (!phoneMode || now - lastAt < 1000 / PHONE_FPS) return@sink
             lastAt = now
+            frameW = sw; frameH = sh
             val w = vw; val h = vh
             val o = out?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { out = it }
             val c = Canvas(o)
             c.drawColor(Color.BLACK)
-            val s = minOf(w.toFloat() / sw, h.toFloat() / sh)
-            val dw = (sw * s).toInt(); val dh = (sh * s).toInt()
-            val l = (w - dw) / 2; val t = (h - dh) / 2
-            c.drawBitmap(src, Rect(0, 0, sw, sh), Rect(l, t, l + dw, t + dh), paint)
-            val px = IntArray(w * h)
-            o.getPixels(px, 0, w, 0, 0, w, h)
-            core?.submitFrame(px, w, h)
+            val (from, to) = PhoneControl.rects(sw, sh, w, h)
+            c.drawBitmap(src, from, to, paint)
+            if (PhoneControl.compatPicture) {
+                val px = IntArray(w * h)
+                o.getPixels(px, 0, w, 0, 0, w, h)
+                core?.submitFrame(px, w, h)
+            } else {
+                // Android's hardware-fast baseline JPEG: a few ms instead of the PC encoder's ~80 ms on a phone
+                jpeg.reset()
+                o.compress(Bitmap.CompressFormat.JPEG, 70, jpeg)
+                core?.submitJpeg(jpeg.toByteArray(), w, h)
+            }
         }
     }
 
@@ -203,6 +236,7 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         if (!phoneMode) return
         phoneMode = false
         LeonidaFeed.rawSink = null
+        PhoneControl.onEditChange = null
         page?.paused = false
         core?.requestFull()
         if (home) page?.loadStart()
@@ -228,7 +262,7 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         const val PORT = 9050
         const val ACTION_STOP = "stop"
         private const val NOTIF_ID = 77
-        private const val PHONE_FPS = 10
+        private const val PHONE_FPS = 24
 
         val running = MutableStateFlow(false)
         val status = MutableStateFlow("")
