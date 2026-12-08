@@ -75,6 +75,10 @@ class DeviceActivity : AppCompatActivity() {
             }
         }
         btn(R.id.btnPhotos).apply { isEnabled = canVideo; setOnClickListener { pickPhotos.launch(arrayOf("image/*")) } }
+        // Audio-only receivers (speakers, LeonidaVI): hide what they can't do instead of showing it greyed out
+        if (!canVideo) for (id in listOf(R.id.btnMirror, R.id.btnVideo, R.id.btnUrl, R.id.btnPhotos, R.id.photoNav, R.id.playback))
+            findViewById<View>(id).visibility = View.GONE
+        if (!canRaop) btn(R.id.btnSystemAudio).visibility = View.GONE
         btn(R.id.btnPrevPhoto).setOnClickListener { CastController.prevPhoto() }
         btn(R.id.btnNextPhoto).setOnClickListener { CastController.nextPhoto() }
         btn(R.id.btnPlayPause).setOnClickListener { CastController.togglePause() }
@@ -110,6 +114,7 @@ class DeviceActivity : AppCompatActivity() {
         findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.switchMute).apply {
             isChecked = CastController.mutePhone
             isEnabled = canRaop
+            if (!canRaop) visibility = View.GONE
             setOnCheckedChangeListener { _, on -> CastController.mutePhone = on }
         }
 
