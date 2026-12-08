@@ -129,7 +129,8 @@ This is an alpha. These are known:
 
 - **Spotify:** streaming Spotify's audio is unreliable. Some versions block other apps from copying their sound, and then
   AirBridge only gets silence. AirBridge tells you when it hears nothing.
-  Spotify on the phone may also keep playing out loud.
+  Phone muting is now off by default to avoid silencing capturable audio. If adverts work but songs remain silent,
+  try Spotify Connect or Bluetooth on a compatible receiver; Android playback capture cannot override the source app's capture policy. Spotify on the phone may also keep playing out loud.
 - **Muting the phone:** on some phones, silencing the phone's speaker also silences the stream. AirBridge notices and turns
   the sound back on.
 - **Apple TV features** (video, photos, mirroring, PIN pairing) haven't been tested on a real Apple TV yet.

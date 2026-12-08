@@ -157,7 +157,7 @@ class CastService : Service() {
                             warned = false
                             say(streaming)
                         }
-                    } else if (audio.isMusicActive) {
+                    } else {
                         val now = System.currentTimeMillis()
                         if (silentSince == 0L) silentSince = now
                         if (now - silentSince > 4000 && !warned) {
@@ -169,7 +169,7 @@ class CastService : Service() {
                                 say("This phone also silences the stream when its volume is 0, so its sound is back on. Use headphones or lower the volume a little.")
                             } else {
                                 warned = true
-                                say("No sound is reaching AirBridge. The app that's playing (Spotify, for example) is blocking audio capture.")
+                                say("No audio detected. Check phone media volume and playback. If Spotify adverts work but songs do not, Spotify may restrict capture. Try Spotify Connect or Bluetooth on a compatible receiver.")
                             }
                         }
                     }

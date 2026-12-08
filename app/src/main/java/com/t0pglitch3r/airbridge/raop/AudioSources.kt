@@ -96,18 +96,22 @@ class SystemAudioCapture(private val projection: MediaProjection) {
             .setAudioPlaybackCaptureConfig(config)
             .build()
         record = rec
-        rec.startRecording()
         running = true
         val buf = ShortArray(RaopClient.FRAMES * 2 * 4)
         try {
+            check(rec.state == AudioRecord.STATE_INITIALIZED) { "Android could not initialize audio capture" }
+            rec.startRecording()
+            check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Android could not start audio capture" }
             while (running) {
                 val n = rec.read(buf, 0, buf.size)
                 if (n > 0) sink(buf.copyOf(n))
-                else if (n < 0) break
+                else if (n < 0 && running) throw IOException("Android audio capture failed (error $n)")
             }
         } finally {
             runCatching { rec.stop() }
             rec.release()
+            record = null
+            running = false
         }
     }
 

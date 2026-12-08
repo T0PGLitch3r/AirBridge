@@ -36,7 +36,7 @@ object CastController {
     var video: AirPlayVideoClient? = null
         private set
     var volume = 70
-    var mutePhone = true
+    var mutePhone = false
 
     /** LeonidaMenu's AirPlay receiver ("LeonidaVI …") if it's on the network: gets the phone's sound in Leonida mode. */
     @Volatile var leonidaSpeaker: AirPlayDevice? = null
