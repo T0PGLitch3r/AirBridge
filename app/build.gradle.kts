@@ -14,7 +14,7 @@ android {
         // every GitHub build gets a higher number, so Android installs it as an update
         val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionCode = build
-        versionName = "0.1.$build"
+        versionName = "0.1.$build-alpha"
     }
 
     // One permanent key: updates install over the old app (no uninstall, settings and PS5 password kept).
