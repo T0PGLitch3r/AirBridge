@@ -38,6 +38,39 @@
             android:checked="true"
             android:text="Silence the phone's speaker (sound plays in the game)"
             android:textColor="@color/text_dim" />
+
+        <View
+            android:layout_width="match_parent" android:layout_height="1dp"
+            android:layout_marginTop="12dp" android:layout_marginBottom="12dp"
+            android:background="#2A313C" />
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Web server on this phone (no PC needed)" android:textColor="@color/text"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/serverInfo"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:textColor="@color/text_dim" android:textSize="13sp"
+            android:text="Runs the Leonida Web Server here, so the game's Web Broweser connects to this phone instead of a PC." />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnServer"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:text="Start the web server" />
+        <LinearLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSendCfg"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_weight="1" android:text="Send to PS5" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnSaveCfg"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:layout_weight="1"
+                android:text="Save .cfg file" />
+        </LinearLayout>
     </LinearLayout>
 
     <ProgressBar
