@@ -49,7 +49,7 @@ class CastService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { cleanup(); stopSelf(); return START_NOT_STICKY }
-            ACTION_MIRROR, ACTION_SYSTEM_AUDIO, ACTION_LEONIDA -> {
+            ACTION_MIRROR, ACTION_SYSTEM_AUDIO, ACTION_LEONIDA -> try {
                 goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                 val code = intent.getIntExtra(EXTRA_CODE, 0)
                 val data = getParcelable(intent)
@@ -57,11 +57,17 @@ class CastService : Service() {
                 if (data == null) { stopSelf(); return START_NOT_STICKY }
                 cleanup()
                 projection = mpm.getMediaProjection(code, data)
+                    ?: throw IllegalStateException("Android didn't hand over the screen capture")
                 when (intent.action) {
                     ACTION_MIRROR -> startMirror()
                     ACTION_LEONIDA -> startLeonida()
                     else -> startSystemAudio()
                 }
+            } catch (e: Throwable) {
+                com.t0pglitch3r.airbridge.CrashLog.save(this, e, "screen share start (${intent.action})")
+                CastController.report(e)
+                CastController.leonidaStatus.value = "Screen sharing failed: ${e.message}"
+                cleanup(); stopSelf()
             }
             ACTION_FILE_AUDIO -> {
                 goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -192,7 +198,9 @@ class CastService : Service() {
                 App.mediaServer.port, Build.MODEL ?: "Phone")
             s.start()
             leonida = s
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            com.t0pglitch3r.airbridge.CrashLog.save(this, e, "in-game phone stream start")
+            CastController.leonidaStatus.value = "Screen sharing failed: ${e.message}"
             CastController.report(e); cleanup(); stopSelf(); return
         }
         val speaker = CastController.leonidaSpeaker

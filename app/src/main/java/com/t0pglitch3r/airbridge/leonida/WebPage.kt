@@ -58,7 +58,7 @@ class WebPage(
     private var zoom = 1f
     private var downTime = 0L
     private var down = false
-    private var bitmap: Bitmap? = null
+    private val copier = ImageCopy()
     @Volatile var lastFrame: IntArray? = null
         private set
     @Volatile var paused = false
@@ -104,7 +104,6 @@ class WebPage(
         val r = newReader()
         display?.resize(w, h, dpi())
         display?.surface = r.surface
-        bitmap = null
         web.requestLayout(); web.invalidate()
     }
 
@@ -112,11 +111,7 @@ class WebPage(
         val img = try { ir.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
             if (img.width != w || img.height != h || paused || !wanted()) return
-            val plane = img.planes[0]
-            val rowPixels = plane.rowStride / plane.pixelStride
-            val bmp = bitmap?.takeIf { it.width == rowPixels && it.height == h }
-                ?: Bitmap.createBitmap(rowPixels, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
-            bmp.copyPixelsFromBuffer(plane.buffer)
+            val bmp = copier.copy(img)
             val px = IntArray(w * h)
             bmp.getPixels(px, 0, w, 0, 0, w, h)
             lastFrame = px

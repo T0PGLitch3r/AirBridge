@@ -150,6 +150,26 @@ class MainActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         handleShare(intent)
+        showLastCrash()
+    }
+
+    private fun showLastCrash() {
+        val report = com.t0pglitch3r.airbridge.CrashLog.take(this) ?: return
+        val view = TextView(this).apply {
+            text = report; textSize = 11f; setTextIsSelectable(true); setPadding(48, 24, 48, 0)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+            .setTitle("AirBridge crashed last time")
+            .setMessage("Copy this and send it to whoever is fixing the app:")
+            .setView(android.widget.ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Copy") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("AirBridge crash", report))
+                toast("Copied")
+            }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     override fun onNewIntent(intent: Intent) {

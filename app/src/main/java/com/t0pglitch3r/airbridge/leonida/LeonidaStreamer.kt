@@ -94,7 +94,7 @@ class LeonidaStreamer(
         beacon = Thread({ beaconLoop() }, "leonida-beacon").apply { isDaemon = true; start() }
     }
 
-    private var bitmap: Bitmap? = null
+    private val copier = ImageCopy()
     private var crop: Bitmap? = null
     private val jpegOut = ByteArrayOutputStream(128 * 1024)
 
@@ -107,10 +107,8 @@ class LeonidaStreamer(
             if (!running || (sink == null && !LeonidaFeed.watched)) return
             if (now - lastFrameAt < 1000 / FPS) return
             lastFrameAt = now
-            val plane = img.planes[0]
-            val rowPixels = plane.rowStride / plane.pixelStride
-            val bmp = bitmap?.takeIf { it.width == rowPixels } ?: Bitmap.createBitmap(rowPixels, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
-            bmp.copyPixelsFromBuffer(plane.buffer)
+            val bmp = copier.copy(img)
+            val rowPixels = bmp.width
             sink?.invoke(bmp, w, h)
             if (LeonidaFeed.watched) {
                 val frame = if (rowPixels == w) bmp else {
