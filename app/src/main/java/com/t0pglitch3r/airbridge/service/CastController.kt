@@ -36,6 +36,7 @@ object CastController {
     var video: AirPlayVideoClient? = null
         private set
     var volume = 70
+    var mutePhone = true
 
     private var pollJob: Job? = null
     private var photos: List<Uri> = emptyList()

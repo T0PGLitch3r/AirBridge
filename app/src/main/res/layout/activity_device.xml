@@ -49,6 +49,13 @@
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="Stream phone audio (Spotify, YouTube…)" />
 
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchMute"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Mute the phone while streaming audio"
+            android:textColor="@color/text_dim" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnPhotos"
             android:layout_width="match_parent" android:layout_height="wrap_content"

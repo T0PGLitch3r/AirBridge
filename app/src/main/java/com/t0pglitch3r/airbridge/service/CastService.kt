@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -123,8 +124,35 @@ class CastService : Service() {
                 client.onError = { CastController.status.value = it }
                 client.start(CastController.volume)
                 CastController.status.value = "Streaming phone audio to ${d.name}"
+                if (CastController.mutePhone) mutePhone()
                 val cap = SystemAudioCapture(proj).also { capture = it }
-                cap.run { client.write(it) }
+                var silentSince = 0L
+                var warned = false
+                cap.run { pcm ->
+                    client.write(pcm)
+                    if (pcm.any { it > 64 || it < -64 }) {
+                        silentSince = 0
+                        if (warned) {
+                            warned = false
+                            CastController.status.value = "Streaming phone audio to ${d.name}"
+                        }
+                    } else if (audio.isMusicActive) {
+                        val now = System.currentTimeMillis()
+                        if (silentSince == 0L) silentSince = now
+                        if (now - silentSince > 4000 && !warned) {
+                            silentSince = 0
+                            if (mutedByUs) {
+                                // On this phone muting also silences the capture, so give up on muting.
+                                unmutePhone()
+                                CastController.mutePhone = false
+                                CastController.status.value = "This phone silences the stream when muted, so its sound is back on. Turn the phone volume down instead."
+                            } else {
+                                warned = true
+                                CastController.status.value = "No sound is reaching AirBridge. The app that's playing (Spotify, for example) is blocking audio capture."
+                            }
+                        }
+                    }
+                }
             } catch (e: Exception) {
                 CastController.report(e)
                 cleanup(); stopSelf()
@@ -154,6 +182,21 @@ class CastService : Service() {
         }
     }
 
+    private val audio by lazy { getSystemService(AudioManager::class.java) }
+    @Volatile private var mutedByUs = false
+
+    private fun mutePhone() {
+        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
+        mutedByUs = true
+    }
+
+    private fun unmutePhone() {
+        if (!mutedByUs) return
+        mutedByUs = false
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+    }
+
     private fun fail(msg: String) {
         CastController.status.value = msg
         cleanup(); stopSelf()
@@ -164,6 +207,7 @@ class CastService : Service() {
     private fun cleanup() {
         job?.cancel(); job = null
         capture?.stop(); capture = null
+        unmutePhone()
         val r = raop; raop = null
         if (r != null) CastController.scope.launch { runCatching { r.close() } }
         if (encoder != null) {

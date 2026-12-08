@@ -107,6 +107,12 @@ class DeviceActivity : AppCompatActivity() {
             })
         }
 
+        findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.switchMute).apply {
+            isChecked = CastController.mutePhone
+            isEnabled = canRaop
+            setOnCheckedChangeListener { _, on -> CastController.mutePhone = on }
+        }
+
         observe()
 
         CastController.pendingShare?.let {
