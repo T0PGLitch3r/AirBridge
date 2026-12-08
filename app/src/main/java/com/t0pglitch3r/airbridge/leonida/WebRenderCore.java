@@ -58,6 +58,10 @@ public final class WebRenderCore {
     private final Map<String, long[]> fails = new HashMap<>(); // ip -> {count, blockedUntil}
 
     private volatile boolean running;
+    /** All writes that don't come from the reader / pump threads go through here (never the UI thread). */
+    private final java.util.concurrent.ExecutorService sender = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "lwr-send"); t.setDaemon(true); return t;
+    });
     private ServerSocket server;
     private volatile Session sess;
 
@@ -88,6 +92,7 @@ public final class WebRenderCore {
 
     public void stop() {
         running = false;
+        sender.shutdownNow();
         try { if (server != null) server.close(); } catch (IOException ignored) {}
         Session s = sess; if (s != null) s.close();
         synchronized (frameLock) { frameLock.notifyAll(); }
@@ -107,9 +112,10 @@ public final class WebRenderCore {
         synchronized (frameLock) { forceFull = true; ref = null; frameLock.notifyAll(); }
     }
 
+    /** Safe from any thread (the UI thread too): the network write happens on the sender thread. */
     public void submitState(State st) {
         state = st;
-        sendState();
+        try { sender.execute(this::sendState); } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     // ---------------------------------------------------------------------------------------------------------------
@@ -204,7 +210,7 @@ public final class WebRenderCore {
                     ByteBuffer r = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
                     r.putShort((short) w).putShort((short) h).putInt(fps);
                     me.send(msg(S_READY, r.array()));
-                    sendState();
+                    sender.execute(this::sendState);
                     backend.onRefresh();
                     continue;
                 }
