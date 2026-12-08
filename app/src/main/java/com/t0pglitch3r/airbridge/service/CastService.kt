@@ -1,0 +1,216 @@
+package com.t0pglitch3r.airbridge.service
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.display.DisplayManager
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.IBinder
+import android.util.DisplayMetrics
+import android.view.Display
+import androidx.core.app.NotificationCompat
+import com.t0pglitch3r.airbridge.App
+import com.t0pglitch3r.airbridge.R
+import com.t0pglitch3r.airbridge.mirror.ScreenEncoder
+import com.t0pglitch3r.airbridge.raop.FilePcmDecoder
+import com.t0pglitch3r.airbridge.raop.RaopClient
+import com.t0pglitch3r.airbridge.raop.SystemAudioCapture
+import com.t0pglitch3r.airbridge.server.HlsStore
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** Foreground service that keeps long casts alive: screen mirroring and AirPlay audio streaming. */
+class CastService : Service() {
+
+    private var job: Job? = null
+    private var projection: MediaProjection? = null
+    private var encoder: ScreenEncoder? = null
+    private var raop: RaopClient? = null
+    private var capture: SystemAudioCapture? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> { cleanup(); stopSelf(); return START_NOT_STICKY }
+            ACTION_MIRROR, ACTION_SYSTEM_AUDIO -> {
+                goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                val code = intent.getIntExtra(EXTRA_CODE, 0)
+                val data = getParcelable(intent)
+                val mpm = getSystemService(MediaProjectionManager::class.java)
+                if (data == null) { stopSelf(); return START_NOT_STICKY }
+                cleanup()
+                projection = mpm.getMediaProjection(code, data)
+                if (intent.action == ACTION_MIRROR) startMirror() else startSystemAudio()
+            }
+            ACTION_FILE_AUDIO -> {
+                goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                cleanup()
+                @Suppress("DEPRECATION")
+                val uri = intent.getParcelableExtra<Uri>(EXTRA_URI) ?: return START_NOT_STICKY
+                startFileAudio(uri)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelable(intent: Intent): Intent? = intent.getParcelableExtra(EXTRA_DATA)
+
+    private fun goForeground(type: Int) {
+        val stop = PendingIntent.getService(this, 1,
+            Intent(this, CastService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
+        val name = CastController.device?.name ?: "AirPlay"
+        val n: Notification = NotificationCompat.Builder(this, App.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_cast)
+            .setContentTitle("Casting to $name")
+            .setContentText("Tap Stop to end")
+            .setOngoing(true)
+            .addAction(0, "Stop", stop)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, n, type) else startForeground(NOTIF_ID, n)
+        if (wifiLock == null) {
+            wifiLock = getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "airbridge").apply { acquire() }
+        }
+    }
+
+    private fun startMirror() {
+        val video = CastController.video ?: return fail("This device can't receive screen mirroring")
+        val proj = projection ?: return
+        @Suppress("DEPRECATION")
+        val metrics = DisplayMetrics().also {
+            getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
+        }
+        CastController.mode.value = CastController.Mode.MIRROR
+        job = CastController.scope.launch {
+            try {
+                CastController.status.value = "Starting screen capture…"
+                val enc = ScreenEncoder(proj, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+                encoder = enc
+                enc.start()
+                val deadline = System.currentTimeMillis() + 15_000
+                while (HlsStore.count < 3 && System.currentTimeMillis() < deadline && isActive) delay(200)
+                if (HlsStore.count < 3) throw IllegalStateException("The screen encoder produced no video")
+                CastController.status.value = "Connecting to ${video.device.name}…"
+                video.play(App.mediaServer.liveUrl())
+                CastController.status.value = "Mirroring to ${video.device.name} (a few seconds behind)"
+            } catch (e: Exception) {
+                CastController.report(e)
+                cleanup(); stopSelf()
+            }
+        }
+    }
+
+    private fun startSystemAudio() {
+        val d = CastController.device ?: return
+        val proj = projection ?: return
+        CastController.mode.value = CastController.Mode.SYSTEM_AUDIO
+        job = CastController.scope.launch {
+            try {
+                CastController.status.value = "Connecting audio to ${d.name}…"
+                val client = RaopClient(d).also { raop = it }
+                client.onError = { CastController.status.value = it }
+                client.start(CastController.volume)
+                CastController.status.value = "Streaming phone audio to ${d.name}"
+                val cap = SystemAudioCapture(proj).also { capture = it }
+                cap.run { client.write(it) }
+            } catch (e: Exception) {
+                CastController.report(e)
+                cleanup(); stopSelf()
+            }
+        }
+    }
+
+    private fun startFileAudio(uri: Uri) {
+        val d = CastController.device ?: return
+        CastController.mode.value = CastController.Mode.FILE_AUDIO
+        job = CastController.scope.launch {
+            try {
+                CastController.status.value = "Connecting to ${d.name}…"
+                val client = RaopClient(d).also { raop = it }
+                client.onError = { CastController.status.value = it }
+                client.start(CastController.volume)
+                CastController.status.value = "Playing on ${d.name}"
+                FilePcmDecoder.decode(this@CastService, uri, { !isActive }) { client.write(it) }
+                client.drain()
+                delay(2000) // let the speaker's buffer play out
+                CastController.status.value = "Finished"
+            } catch (e: Exception) {
+                CastController.report(e)
+            } finally {
+                cleanup(); stopSelf()
+            }
+        }
+    }
+
+    private fun fail(msg: String) {
+        CastController.status.value = msg
+        cleanup(); stopSelf()
+    }
+
+    fun setVolume(v: Int) { raop?.setVolume(v) }
+
+    private fun cleanup() {
+        job?.cancel(); job = null
+        capture?.stop(); capture = null
+        val r = raop; raop = null
+        if (r != null) CastController.scope.launch { runCatching { r.close() } }
+        if (encoder != null) {
+            val v = CastController.video
+            CastController.scope.launch { runCatching { v?.stop() } }
+        }
+        encoder?.stop(); encoder = null
+        runCatching { projection?.stop() }; projection = null
+        wifiLock?.let { if (it.isHeld) it.release() }; wifiLock = null
+        val m = CastController.mode.value
+        if (m == CastController.Mode.MIRROR || m == CastController.Mode.SYSTEM_AUDIO || m == CastController.Mode.FILE_AUDIO) {
+            CastController.mode.value = CastController.Mode.NONE
+        }
+    }
+
+    override fun onDestroy() {
+        cleanup()
+        current = null
+        super.onDestroy()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        current = this
+    }
+
+    companion object {
+        const val ACTION_STOP = "stop"
+        const val ACTION_MIRROR = "mirror"
+        const val ACTION_SYSTEM_AUDIO = "system_audio"
+        const val ACTION_FILE_AUDIO = "file_audio"
+        private const val EXTRA_CODE = "code"
+        private const val EXTRA_DATA = "data"
+        private const val EXTRA_URI = "uri"
+        private const val NOTIF_ID = 42
+
+        @Volatile var current: CastService? = null
+            private set
+
+        fun startProjection(ctx: Context, action: String, resultCode: Int, data: Intent) {
+            ctx.startForegroundService(Intent(ctx, CastService::class.java).setAction(action)
+                .putExtra(EXTRA_CODE, resultCode).putExtra(EXTRA_DATA, data))
+        }
+
+        fun startFileAudio(ctx: Context, uri: Uri) {
+            ctx.startForegroundService(Intent(ctx, CastService::class.java).setAction(ACTION_FILE_AUDIO)
+                .putExtra(EXTRA_URI, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        }
+    }
+}
