@@ -69,6 +69,9 @@ class MainActivity : AppCompatActivity() {
         val leonidaBtn = findViewById<MaterialButton>(R.id.btnLeonida)
         val leonidaStatus = findViewById<TextView>(R.id.leonidaStatus)
         val leonidaHint = leonidaStatus.text
+        val muteSwitch = findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.switchMuteLeonida)
+        muteSwitch.isChecked = CastController.mutePhone
+        muteSwitch.setOnCheckedChangeListener { _, on -> CastController.mutePhone = on }
         leonidaBtn.setOnClickListener {
             if (CastController.mode.value == CastController.Mode.LEONIDA) CastController.stopLeonida()
             else if (CastController.leonidaSpeaker != null &&

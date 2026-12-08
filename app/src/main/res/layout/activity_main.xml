@@ -32,6 +32,12 @@
             android:id="@+id/btnLeonida"
             android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="8dp" android:text="Stream to the in-game phone" />
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchMuteLeonida"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="Silence the phone's speaker (sound plays in the game)"
+            android:textColor="@color/text_dim" />
     </LinearLayout>
 
     <ProgressBar

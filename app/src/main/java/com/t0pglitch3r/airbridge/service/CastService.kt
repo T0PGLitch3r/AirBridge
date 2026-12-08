@@ -126,13 +126,18 @@ class CastService : Service() {
         val d = target ?: CastController.device ?: return
         val proj = projection ?: return
         if (target == null) CastController.mode.value = CastController.Mode.SYSTEM_AUDIO
+        val say: (String) -> Unit = { msg ->
+            if (target != null) CastController.leonidaStatus.value = msg else CastController.status.value = msg
+        }
+        val streaming = if (target != null) "Streaming the screen to the in-game phone, sound to ${d.name}"
+        else "Streaming phone audio to ${d.name}"
         job = CastController.scope.launch {
             try {
-                CastController.status.value = "Connecting audio to ${d.name}…"
+                say("Connecting audio to ${d.name}…")
                 val client = RaopClient(d).also { raop = it }
-                client.onError = { CastController.status.value = it }
+                client.onError = { say(it) }
                 client.start(CastController.volume)
-                CastController.status.value = "Streaming phone audio to ${d.name}"
+                say(streaming)
                 if (CastController.mutePhone) mutePhone()
                 val cap = SystemAudioCapture(proj).also { capture = it }
                 var silentSince = 0L
@@ -143,7 +148,7 @@ class CastService : Service() {
                         silentSince = 0
                         if (warned) {
                             warned = false
-                            CastController.status.value = "Streaming phone audio to ${d.name}"
+                            say(streaming)
                         }
                     } else if (audio.isMusicActive) {
                         val now = System.currentTimeMillis()
@@ -154,10 +159,10 @@ class CastService : Service() {
                                 // On this phone muting also silences the capture, so give up on muting.
                                 unmutePhone()
                                 CastController.mutePhone = false
-                                CastController.status.value = "This phone silences the stream when muted, so its sound is back on. Turn the phone volume down instead."
+                                say("This phone also silences the stream when its volume is 0, so its sound is back on. Use headphones or lower the volume a little.")
                             } else {
                                 warned = true
-                                CastController.status.value = "No sound is reaching AirBridge. The app that's playing (Spotify, for example) is blocking audio capture."
+                                say("No sound is reaching AirBridge. The app that's playing (Spotify, for example) is blocking audio capture.")
                             }
                         }
                     }
@@ -225,16 +230,30 @@ class CastService : Service() {
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     @Volatile private var mutedByUs = false
 
+    @Volatile private var savedVolume = -1
+
+    /**
+     * Silences the phone's own speaker. Android's "mute" also silences the captured copy on many phones, but the
+     * volume level is stored per output, so setting the speaker's media volume to 0 leaves the capture at full level.
+     */
     private fun mutePhone() {
-        if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) return
-        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, 0)
-        mutedByUs = true
+        runCatching {
+            val cur = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (cur == 0) return
+            savedVolume = cur
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            mutedByUs = true
+        }
     }
 
     private fun unmutePhone() {
         if (!mutedByUs) return
         mutedByUs = false
-        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        runCatching {
+            if (audio.isStreamMute(AudioManager.STREAM_MUSIC)) audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+            if (savedVolume > 0 && audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0)
+                audio.setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
+        }
     }
 
     private fun fail(msg: String) {
