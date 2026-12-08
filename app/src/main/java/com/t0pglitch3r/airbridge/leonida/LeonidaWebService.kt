@@ -140,20 +140,23 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
 
     @Volatile private var frameW = 0
     @Volatile private var frameH = 0
+    @Volatile private var content = android.graphics.Rect(0, 0, 0, 0)
+    private var frameNo = 0L
 
     /** The game's cursor on the phone picture -> real taps, drags and scrolls on this phone. */
     private fun phonePointer(type: Int, x: Int, y: Int, dx: Int, dy: Int) {
         val sw = frameW; val sh = frameH
         if (sw == 0 || !PhoneControl.available) return
-        val p = PhoneControl.toPhone(x, y, vw, vh, sw, sh)
+        val box = content
+        val p = PhoneControl.toPhone(x, y, vw, vh, sw, sh, box)
         when (type) {
             2 -> p?.let { PhoneControl.press(it) }
             1 -> p?.let { PhoneControl.move(it) }
             3 -> PhoneControl.release(p)
             4 -> p?.let {
-                val (src, dst) = PhoneControl.rects(sw, sh, vw, vh)
+                val (src, dst) = PhoneControl.rects(sw, sh, vw, vh, box)
                 // the wheel moves the game's picture by dy pixels: the same distance on the phone
-                PhoneControl.wheel(it, dy.toFloat() / dst.height() * src.height() / sh, dx.toFloat() / dst.width() * src.width() / sw)
+                PhoneControl.wheel(it, dy.toFloat() / dst.height() * src.height() / box.height(), dx.toFloat() / dst.width() * src.width() / box.width())
             }
         }
     }
@@ -213,11 +216,13 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
             if (!phoneMode || now - lastAt < 1000 / PHONE_FPS) return@sink
             lastAt = now
             frameW = sw; frameH = sh
+            // look for letterbox bars about twice a second (cheap: a few columns / rows)
+            if (++frameNo % 12 == 1L || content.right > sw || content.bottom > sh) content = PhoneControl.contentBounds(src, sw, sh)
             val w = vw; val h = vh
             val o = out?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { out = it }
             val c = Canvas(o)
             c.drawColor(Color.BLACK)
-            val (from, to) = PhoneControl.rects(sw, sh, w, h)
+            val (from, to) = PhoneControl.rects(sw, sh, w, h, content)
             c.drawBitmap(src, from, to, paint)
             if (PhoneControl.compatPicture) {
                 val px = IntArray(w * h)

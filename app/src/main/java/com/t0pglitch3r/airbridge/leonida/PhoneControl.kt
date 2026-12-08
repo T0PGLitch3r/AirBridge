@@ -47,30 +47,54 @@ object PhoneControl {
 
     // ---------------- picture placement ----------------
 
-    /** Source and destination rectangles to draw a sw x sh frame into w x h with the current fit. */
-    fun rects(sw: Int, sh: Int, w: Int, h: Int): Pair<Rect, Rect> = when (fit) {
-        Fit.STRETCH -> Rect(0, 0, sw, sh) to Rect(0, 0, w, h)
-        Fit.FIT -> {
-            val s = minOf(w.toFloat() / sw, h.toFloat() / sh)
-            val dw = (sw * s).toInt(); val dh = (sh * s).toInt()
-            val l = (w - dw) / 2; val t = (h - dh) / 2
-            Rect(0, 0, sw, sh) to Rect(l, t, l + dw, t + dh)
-        }
-        Fit.FILL -> {
-            val s = maxOf(w.toFloat() / sw, h.toFloat() / sh)
-            val cw = (w / s).toInt(); val ch = (h / s).toInt()
-            val l = (sw - cw) / 2; val t = (sh - ch) / 2
-            Rect(l, t, l + cw, t + ch) to Rect(0, 0, w, h)
+    /**
+     * Source and destination rectangles to draw a sw x sh frame into w x h with the current fit.
+     * [content] is the part of the frame that is real screen (black bars Android put around it are left out).
+     */
+    fun rects(sw: Int, sh: Int, w: Int, h: Int, content: Rect = Rect(0, 0, sw, sh)): Pair<Rect, Rect> {
+        val cw0 = content.width(); val ch0 = content.height()
+        return when (fit) {
+            Fit.STRETCH -> Rect(content) to Rect(0, 0, w, h)
+            Fit.FIT -> {
+                val s = minOf(w.toFloat() / cw0, h.toFloat() / ch0)
+                val dw = (cw0 * s).toInt(); val dh = (ch0 * s).toInt()
+                val l = (w - dw) / 2; val t = (h - dh) / 2
+                Rect(content) to Rect(l, t, l + dw, t + dh)
+            }
+            Fit.FILL -> {
+                val s = maxOf(w.toFloat() / cw0, h.toFloat() / ch0)
+                val cw = (w / s).toInt(); val ch = (h / s).toInt()
+                val l = content.left + (cw0 - cw) / 2; val t = content.top + (ch0 - ch) / 2
+                Rect(l, t, l + cw, t + ch) to Rect(0, 0, w, h)
+            }
         }
     }
 
     /** A point on the game's screen (w x h) -> position on the phone (0..1), or null if it's on a black bar. */
-    fun toPhone(x: Int, y: Int, w: Int, h: Int, sw: Int, sh: Int): PointF? {
-        val (src, dst) = rects(sw, sh, w, h)
+    fun toPhone(x: Int, y: Int, w: Int, h: Int, sw: Int, sh: Int, content: Rect = Rect(0, 0, sw, sh)): PointF? {
+        val (src, dst) = rects(sw, sh, w, h, content)
         if (x < dst.left || x >= dst.right || y < dst.top || y >= dst.bottom) return null
         val fx = src.left + (x - dst.left) * src.width().toFloat() / dst.width()
         val fy = src.top + (y - dst.top) * src.height().toFloat() / dst.height()
-        return PointF(fx / sw, fy / sh)
+        return PointF((fx - content.left) / content.width(), (fy - content.top) / content.height())
+    }
+
+    /**
+     * Where the real screen is inside a captured frame: Android sometimes letterboxes the capture with pure black
+     * bars (seen on a Pixel 10, Android 17). Only symmetric, fully black edges count, so a dark wallpaper is kept.
+     */
+    fun contentBounds(bmp: android.graphics.Bitmap, sw: Int, sh: Int): Rect {
+        fun black(p: Int) = (p shr 16 and 0xFF) < 10 && (p shr 8 and 0xFF) < 10 && (p and 0xFF) < 10
+        val col = IntArray(sh); val row = IntArray(sw)
+        fun colBlack(x: Int): Boolean { bmp.getPixels(col, 0, 1, x, 0, 1, sh); var y = 0; while (y < sh) { if (!black(col[y])) return false; y += 3 }; return true }
+        fun rowBlack(y: Int): Boolean { bmp.getPixels(row, 0, sw, 0, y, sw, 1); var x = 0; while (x < sw) { if (!black(row[x])) return false; x += 3 }; return true }
+        var l = 0; while (l < sw / 3 && colBlack(l)) l++
+        var r = 0; while (r < sw / 3 && colBlack(sw - 1 - r)) r++
+        var t = 0; while (t < sh / 3 && rowBlack(t)) t++
+        var b = 0; while (b < sh / 3 && rowBlack(sh - 1 - b)) b++
+        val side = if (l > sw * 0.03 && r > sw * 0.03 && Math.abs(l - r) <= sw * 0.03) minOf(l, r) else 0
+        val top = if (t > sh * 0.03 && b > sh * 0.03 && Math.abs(t - b) <= sh * 0.03) minOf(t, b) else 0
+        return Rect(side, top, sw - side, sh - top)
     }
 
     // ---------------- input ----------------

@@ -118,6 +118,13 @@ class MainActivity : AppCompatActivity() {
             ) micForLeonida.launch(Manifest.permission.RECORD_AUDIO)
             else askLeonidaCapture()
         }
+        getSharedPreferences("airbridge", MODE_PRIVATE).let { prefs ->
+            // you asked for the whole in-game screen: start from Stretch once (you can still change it)
+            if (!prefs.getBoolean("fit_reset_v2", false)) {
+                PhoneControl.fit = PhoneControl.Fit.STRETCH
+                prefs.edit().putBoolean("fit_reset_v2", true).apply()
+            }
+        }
         val fitBtn = findViewById<MaterialButton>(R.id.btnFit)
         fun showFit() { fitBtn.text = "Picture: ${PhoneControl.fit.label}" }
         showFit()
