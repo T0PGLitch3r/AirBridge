@@ -11,15 +11,29 @@ android {
         applicationId = "com.t0pglitch3r.airbridge"
         minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        // every GitHub build gets a higher number, so Android installs it as an update
+        val build = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = build
+        versionName = "0.1.$build"
     }
 
+    // One permanent key: updates install over the old app (no uninstall, settings and PS5 password kept).
+    // The key comes from the repo secrets KEYSTORE_B64 / KEYSTORE_PASS (decoded by the workflow).
+    val releaseStore = file("airbridge-release.jks")
+    signingConfigs {
+        create("airbridge") {
+            if (releaseStore.exists()) {
+                storeFile = releaseStore
+                storePassword = System.getenv("KEYSTORE_PASS")
+                keyAlias = "airbridge"
+                keyPassword = System.getenv("KEYSTORE_PASS")
+            }
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so the release APK installs straight away.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseStore.exists()) signingConfigs.getByName("airbridge") else signingConfigs.getByName("debug")
         }
     }
     compileOptions {
