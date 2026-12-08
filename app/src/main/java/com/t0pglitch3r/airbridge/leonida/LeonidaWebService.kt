@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -36,7 +35,6 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
     private var wifiLock: WifiManager.WifiLock? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var phoneMode = false
-    private var phoneThread: Thread? = null
     private var vw = 432
     private var vh = 600
     private var lastFeedActive = false
@@ -57,6 +55,7 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         }
         page = WebPage(this, onFrame = { px, w, h -> if (!phoneMode) core?.submitFrame(px, w, h) }, onState = { pushState() }).also { p ->
             p.phoneAvailable = { LeonidaFeed.active }
+            p.wanted = { core?.hasSession() == true }
             p.onPhoneRequested = { enterPhoneMode() }
             try {
                 p.create(vw, vh, 1.5f)
@@ -160,7 +159,8 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
     override fun onRefresh() {
         if (phoneMode) return
         page?.lastFrame?.let { core?.submitFrame(it, vw, vh) }
-        main.post { page?.web?.invalidate() }
+        // a fresh picture now that someone is watching
+        main.post { page?.web?.let { it.invalidate(); it.postInvalidateDelayed(120) } }
     }
 
     override fun log(line: String) {
@@ -177,13 +177,32 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         page?.paused = true
         core?.requestFull()
         pushState()
-        phoneThread = Thread({ phoneLoop() }, "leonida-phone").apply { isDaemon = true; start() }
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        var out: Bitmap? = null
+        var lastAt = 0L
+        LeonidaFeed.rawSink = sink@{ src, sw, sh ->
+            // capture thread: scale the phone screen into the game phone's viewport, letterboxed
+            val now = System.currentTimeMillis()
+            if (!phoneMode || now - lastAt < 1000 / PHONE_FPS) return@sink
+            lastAt = now
+            val w = vw; val h = vh
+            val o = out?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { out = it }
+            val c = Canvas(o)
+            c.drawColor(Color.BLACK)
+            val s = minOf(w.toFloat() / sw, h.toFloat() / sh)
+            val dw = (sw * s).toInt(); val dh = (sh * s).toInt()
+            val l = (w - dw) / 2; val t = (h - dh) / 2
+            c.drawBitmap(src, Rect(0, 0, sw, sh), Rect(l, t, l + dw, t + dh), paint)
+            val px = IntArray(w * h)
+            o.getPixels(px, 0, w, 0, 0, w, h)
+            core?.submitFrame(px, w, h)
+        }
     }
 
     private fun exitPhoneMode(home: Boolean) {
         if (!phoneMode) return
         phoneMode = false
-        phoneThread?.interrupt()
+        LeonidaFeed.rawSink = null
         page?.paused = false
         core?.requestFull()
         if (home) page?.loadStart()
@@ -191,39 +210,10 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         pushState()
     }
 
-    /** Phone screen JPEGs (from "Stream to the in-game phone") scaled into the game phone's viewport. */
-    private fun phoneLoop() {
-        var last = 0L
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        var canvasBmp: Bitmap? = null
-        while (phoneMode) {
-            val (n, jpeg) = LeonidaFeed.next(last) ?: run {
-                if (!LeonidaFeed.active) { main.post { exitPhoneMode(home = true) }; return }
-                null
-            } ?: continue
-            if (n == last) continue
-            last = n
-            val src = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: continue
-            val w = vw; val h = vh
-            val out = canvasBmp?.takeIf { it.width == w && it.height == h }
-                ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { canvasBmp = it }
-            val c = Canvas(out)
-            c.drawColor(Color.BLACK)
-            val s = minOf(w.toFloat() / src.width, h.toFloat() / src.height)
-            val dw = (src.width * s).toInt(); val dh = (src.height * s).toInt()
-            val l = (w - dw) / 2; val t = (h - dh) / 2
-            c.drawBitmap(src, null, Rect(l, t, l + dw, t + dh), paint)
-            src.recycle()
-            val px = IntArray(w * h)
-            out.getPixels(px, 0, w, 0, 0, w, h)
-            if (phoneMode) core?.submitFrame(px, w, h)
-        }
-    }
-
     override fun onDestroy() {
         main.removeCallbacks(feedWatch)
         phoneMode = false
-        phoneThread?.interrupt()
+        LeonidaFeed.rawSink = null
         core?.stop(); core = null
         page?.destroy(); page = null
         wifiLock?.let { if (it.isHeld) it.release() }
@@ -238,6 +228,7 @@ class LeonidaWebService : Service(), WebRenderCore.Backend {
         const val PORT = 9050
         const val ACTION_STOP = "stop"
         private const val NOTIF_ID = 77
+        private const val PHONE_FPS = 10
 
         val running = MutableStateFlow(false)
         val status = MutableStateFlow("")

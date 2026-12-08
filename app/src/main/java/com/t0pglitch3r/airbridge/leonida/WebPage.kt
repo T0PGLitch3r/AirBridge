@@ -62,6 +62,8 @@ class WebPage(
     @Volatile var lastFrame: IntArray? = null
         private set
     @Volatile var paused = false
+    /** Only copy pixels while a PS5 is connected. */
+    var wanted: () -> Boolean = { true }
 
     // page state for the PS5's address bar
     var loading = false; var progress = 0; var err = 0; var cursor = 0
@@ -109,7 +111,7 @@ class WebPage(
     private fun grab(ir: ImageReader) {
         val img = try { ir.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
-            if (img.width != w || img.height != h) return
+            if (img.width != w || img.height != h || paused || !wanted()) return
             val plane = img.planes[0]
             val rowPixels = plane.rowStride / plane.pixelStride
             val bmp = bitmap?.takeIf { it.width == rowPixels && it.height == h }

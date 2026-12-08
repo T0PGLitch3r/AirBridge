@@ -1,6 +1,8 @@
 package com.t0pglitch3r.airbridge.leonida
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -21,6 +23,15 @@ object LeonidaFeed {
         private set
     private var latest: ByteArray? = null
     private var frameNo = 0L
+
+    private val watchers = java.util.concurrent.atomic.AtomicInteger(0)
+    /** MJPEG viewers (the PC server's browser). JPEGs are only made while someone watches. */
+    fun addWatcher() = watchers.incrementAndGet()
+    fun removeWatcher() = watchers.decrementAndGet()
+    val watched: Boolean get() = watchers.get() > 0
+
+    /** The phone web server takes frames as pictures directly (no JPEG round trip). Called on the capture thread. */
+    @Volatile var rawSink: ((Bitmap, Int, Int) -> Unit)? = null
 
     fun start() = synchronized(lock) { active = true; latest = null; frameNo = 0 }
     fun stop() = synchronized(lock) { active = false; lock.notifyAll() }
@@ -62,8 +73,8 @@ class LeonidaStreamer(
     private var lastFrameAt = 0L
 
     fun start() {
-        // The game's phone screen is small; ~960 px on the long side is plenty and keeps it fast.
-        val scale = minOf(1.0, 960.0 / maxOf(screenW, screenH))
+        // The game's phone screen is small; ~720 px on the long side is plenty and keeps the phone cool.
+        val scale = minOf(1.0, 720.0 / maxOf(screenW, screenH))
         val w = ((screenW * scale).toInt() / 2) * 2
         val h = ((screenH * scale).toInt() / 2) * 2
         val t = HandlerThread("leonida-capture").also { it.start() }
@@ -84,22 +95,33 @@ class LeonidaStreamer(
     }
 
     private var bitmap: Bitmap? = null
+    private var crop: Bitmap? = null
+    private val jpegOut = ByteArrayOutputStream(128 * 1024)
 
     private fun onImage(ir: ImageReader, w: Int, h: Int) {
         val img = try { ir.acquireLatestImage() } catch (e: Exception) { null } ?: return
         try {
             val now = System.currentTimeMillis()
-            if (!running || now - lastFrameAt < 1000 / FPS) return
+            val sink = LeonidaFeed.rawSink
+            // Nobody looking: skip all the work (this is what made the phone stutter).
+            if (!running || (sink == null && !LeonidaFeed.watched)) return
+            if (now - lastFrameAt < 1000 / FPS) return
             lastFrameAt = now
             val plane = img.planes[0]
             val rowPixels = plane.rowStride / plane.pixelStride
             val bmp = bitmap?.takeIf { it.width == rowPixels } ?: Bitmap.createBitmap(rowPixels, h, Bitmap.Config.ARGB_8888).also { bitmap = it }
             bmp.copyPixelsFromBuffer(plane.buffer)
-            val out = ByteArrayOutputStream(64 * 1024)
-            val frame = if (rowPixels == w) bmp else Bitmap.createBitmap(bmp, 0, 0, w, h)
-            frame.compress(Bitmap.CompressFormat.JPEG, 72, out)
-            if (frame !== bmp) frame.recycle()
-            LeonidaFeed.publish(out.toByteArray())
+            sink?.invoke(bmp, w, h)
+            if (LeonidaFeed.watched) {
+                val frame = if (rowPixels == w) bmp else {
+                    val c = crop?.takeIf { it.width == w && it.height == h } ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { crop = it }
+                    Canvas(c).drawBitmap(bmp, Rect(0, 0, w, h), Rect(0, 0, w, h), null)
+                    c
+                }
+                jpegOut.reset()
+                frame.compress(Bitmap.CompressFormat.JPEG, 70, jpegOut)
+                LeonidaFeed.publish(jpegOut.toByteArray())
+            }
         } catch (e: Exception) {
             Log.w("Leonida", "frame failed", e)
         } finally {
@@ -132,6 +154,6 @@ class LeonidaStreamer(
 
     companion object {
         const val BEACON_PORT = 9051
-        const val FPS = 15
+        const val FPS = 12
     }
 }

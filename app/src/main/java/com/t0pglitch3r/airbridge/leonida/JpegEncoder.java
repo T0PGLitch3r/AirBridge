@@ -77,6 +77,8 @@ public final class JpegEncoder {
     }
 
     private final double[] blk = new double[64], tmp = new double[64];
+    private double[] bufY, bufCb, bufCr, bufCbFull, bufCrFull;
+    private Bits bits;
     private final int[] out = new int[64];
 
     private static int cat(int v) { int a = v < 0 ? -v : v, n = 0; while (a != 0) { n++; a >>= 1; } return n; }
@@ -111,8 +113,11 @@ public final class JpegEncoder {
     /** @param src ARGB pixels (Android Bitmap.getPixels layout), sw pixels per row. */
     public byte[] encode(int[] src, int sw, int x, int y, int w, int h, int quality, int sub) {
         int m = 8 * sub, pw = (w + m - 1) / m * m, ph = (h + m - 1) / m * m, cw = pw / sub, ch = ph / sub;
-        double[] Y = new double[pw * ph], Cb = new double[cw * ch], Cr = new double[cw * ch];
-        double[] cb = sub > 1 ? new double[pw * ph] : Cb, cr = sub > 1 ? new double[pw * ph] : Cr;
+        // planes are reused between calls (one encoder per thread): no garbage per frame
+        if (bufY == null || bufY.length < pw * ph) { bufY = new double[pw * ph]; bufCbFull = new double[pw * ph]; bufCrFull = new double[pw * ph]; }
+        if (bufCb == null || bufCb.length < cw * ch) { bufCb = new double[cw * ch]; bufCr = new double[cw * ch]; }
+        double[] Y = bufY, Cb = bufCb, Cr = bufCr;
+        double[] cb = sub > 1 ? bufCbFull : Cb, cr = sub > 1 ? bufCrFull : Cr;
         for (int j = 0; j < ph; j++) {
             int sy = y + Math.min(j, h - 1);
             for (int i = 0; i < pw; i++) {
@@ -131,7 +136,8 @@ public final class JpegEncoder {
             }
         int q = Math.max(1, Math.min(100, quality));
         int[] ql = scaleQ(QL, q), qc = scaleQ(QC, q);
-        Bits bw = new Bits(4096 + w * h);
+        if (bits == null || bits.b.length < 4096 + w * h) bits = new Bits(4096 + w * h);
+        Bits bw = bits; bw.n = 0; bw.acc = 0; bw.cnt = 0;
         bw.put8(0xff); bw.put8(0xd8);
         int[] dqt = new int[130];
         dqt[0] = 0; for (int i = 0; i < 64; i++) dqt[1 + i] = ql[ZZ[i]];

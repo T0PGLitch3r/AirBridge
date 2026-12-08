@@ -134,14 +134,19 @@ class MediaServer {
         out.flush()
         if (head) return
         var last = 0L
-        while (true) {
-            val (n, jpeg) = LeonidaFeed.next(last) ?: break
-            if (n == last) continue
-            last = n
-            out.write("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\n\r\n".toByteArray())
-            out.write(jpeg)
-            out.write("\r\n".toByteArray())
-            out.flush()
+        LeonidaFeed.addWatcher()
+        try {
+            while (true) {
+                val (n, jpeg) = LeonidaFeed.next(last) ?: break
+                if (n == last) continue
+                last = n
+                out.write("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\n\r\n".toByteArray())
+                out.write(jpeg)
+                out.write("\r\n".toByteArray())
+                out.flush()
+            }
+        } finally {
+            LeonidaFeed.removeWatcher()
         }
     }
 
