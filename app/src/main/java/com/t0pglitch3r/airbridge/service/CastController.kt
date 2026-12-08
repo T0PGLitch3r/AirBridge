@@ -23,7 +23,7 @@ import java.io.ByteArrayOutputStream
 
 /** App-wide cast state shared by the screens and the foreground service. */
 object CastController {
-    enum class Mode { NONE, VIDEO, PHOTOS, MIRROR, SYSTEM_AUDIO, FILE_AUDIO }
+    enum class Mode { NONE, VIDEO, PHOTOS, MIRROR, SYSTEM_AUDIO, FILE_AUDIO, LEONIDA }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val status = MutableStateFlow("Idle")
@@ -38,6 +38,10 @@ object CastController {
     var volume = 70
     var mutePhone = true
 
+    /** LeonidaMenu's AirPlay receiver ("LeonidaVI …") if it's on the network: gets the phone's sound in Leonida mode. */
+    @Volatile var leonidaSpeaker: AirPlayDevice? = null
+    val leonidaStatus = MutableStateFlow("")
+
     private var pollJob: Job? = null
     private var photos: List<Uri> = emptyList()
     private var photoIndex = 0
@@ -47,7 +51,7 @@ object CastController {
 
     fun select(d: AirPlayDevice) {
         if (device?.key == d.key) { device = d; return }
-        stopAll()
+        if (mode.value != Mode.LEONIDA) stopAll() // keep streaming to the game while picking a device
         video?.close()
         device = d
         video = if (d.airplayPort != null) AirPlayVideoClient(d) else null
@@ -176,9 +180,13 @@ object CastController {
     // ---------- stop ----------
 
     private fun stopService() {
-        if (mode.value == Mode.MIRROR || mode.value == Mode.SYSTEM_AUDIO || mode.value == Mode.FILE_AUDIO) {
+        if (mode.value == Mode.MIRROR || mode.value == Mode.SYSTEM_AUDIO || mode.value == Mode.FILE_AUDIO || mode.value == Mode.LEONIDA) {
             App.instance.startService(Intent(App.instance, CastService::class.java).setAction(CastService.ACTION_STOP))
         }
+    }
+
+    fun stopLeonida() {
+        App.instance.startService(Intent(App.instance, CastService::class.java).setAction(CastService.ACTION_STOP))
     }
 
     fun stopAll() {

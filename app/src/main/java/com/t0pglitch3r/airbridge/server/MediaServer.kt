@@ -4,6 +4,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.t0pglitch3r.airbridge.App
+import com.t0pglitch3r.airbridge.leonida.LeonidaFeed
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -21,6 +22,17 @@ import java.util.concurrent.Executors
  *   /live/index.m3u8    -> live screen-mirroring playlist
  *   /live/segN.ts       -> live segments
  */
+private const val LEONIDA_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Phone screen</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}
+img{display:block;width:100%;height:100%;object-fit:contain}
+#w{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#888;font:16px sans-serif;text-align:center;padding:24px}</style>
+</head><body><div id="w">Waiting for the phone…</div>
+<img id="s" alt="" onload="document.getElementById('w').style.display='none'"
+ onerror="setTimeout(function(){location.reload()},2000)" src="/leonida/stream.mjpeg">
+</body></html>"""
+
 class MediaServer {
     private lateinit var server: ServerSocket
     private val pool = Executors.newCachedThreadPool()
@@ -102,12 +114,34 @@ class MediaServer {
                         if (data == null) sendBytes(out, 404, "text/plain", "gone".toByteArray(), head)
                         else sendBytes(out, 200, "video/mp2t", data, head)
                     }
+                    path == "/leonida" || path == "/leonida/" -> sendBytes(out, 200, "text/html; charset=utf-8",
+                        LEONIDA_PAGE.toByteArray(), head, extra = "Cache-Control: no-cache\r\n")
+                    path == "/leonida/stream.mjpeg" -> serveMjpeg(out, head)
                     path.startsWith("/m/") -> serveFile(out, path.removePrefix("/m/").substringBefore('.'), headers["range"], head)
                     else -> sendBytes(out, 404, "text/plain", "not found".toByteArray(), head)
                 }
             } catch (e: Exception) {
                 Log.d("MediaServer", "request ended: ${e.message}")
             }
+        }
+    }
+
+    /** Endless multipart JPEG stream of the phone screen (an <img> in any browser plays it). */
+    private fun serveMjpeg(out: OutputStream, head: Boolean) {
+        if (!LeonidaFeed.active) return sendBytes(out, 404, "text/plain", "not streaming".toByteArray(), head)
+        out.write(("HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=frame\r\n" +
+                "Cache-Control: no-cache, no-store\r\nPragma: no-cache\r\nConnection: close\r\n\r\n").toByteArray())
+        out.flush()
+        if (head) return
+        var last = 0L
+        while (true) {
+            val (n, jpeg) = LeonidaFeed.next(last) ?: break
+            if (n == last) continue
+            last = n
+            out.write("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ${jpeg.size}\r\n\r\n".toByteArray())
+            out.write(jpeg)
+            out.write("\r\n".toByteArray())
+            out.flush()
         }
     }
 

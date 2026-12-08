@@ -15,6 +15,25 @@
         android:text="Looking for AirPlay devices on your Wi-Fi…"
         android:textColor="@color/text_dim" android:textSize="14sp" />
 
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="16dp" android:background="@drawable/card_bg"
+        android:orientation="vertical" android:padding="16dp">
+        <TextView
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="GTA VI phone (LeonidaMenu)" android:textColor="@color/text"
+            android:textSize="17sp" android:textStyle="bold" />
+        <TextView
+            android:id="@+id/leonidaStatus"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:textColor="@color/text_dim" android:textSize="13sp"
+            android:text="Shows this phone's screen in the game's phone (Web Broweser app). Needs the Leonida Web Server running on your PC." />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLeonida"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:text="Stream to the in-game phone" />
+    </LinearLayout>
+
     <ProgressBar
         android:id="@+id/progress"
         style="?android:attr/progressBarStyleHorizontal"

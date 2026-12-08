@@ -19,6 +19,10 @@ import android.view.Display
 import androidx.core.app.NotificationCompat
 import com.t0pglitch3r.airbridge.App
 import com.t0pglitch3r.airbridge.R
+import com.t0pglitch3r.airbridge.discovery.AirPlayDevice
+import com.t0pglitch3r.airbridge.leonida.LeonidaStreamer
+import android.Manifest
+import android.content.pm.PackageManager
 import com.t0pglitch3r.airbridge.mirror.ScreenEncoder
 import com.t0pglitch3r.airbridge.raop.FilePcmDecoder
 import com.t0pglitch3r.airbridge.raop.RaopClient
@@ -35,6 +39,7 @@ class CastService : Service() {
     private var job: Job? = null
     private var projection: MediaProjection? = null
     private var encoder: ScreenEncoder? = null
+    private var leonida: LeonidaStreamer? = null
     private var raop: RaopClient? = null
     private var capture: SystemAudioCapture? = null
     private var wifiLock: WifiManager.WifiLock? = null
@@ -44,7 +49,7 @@ class CastService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> { cleanup(); stopSelf(); return START_NOT_STICKY }
-            ACTION_MIRROR, ACTION_SYSTEM_AUDIO -> {
+            ACTION_MIRROR, ACTION_SYSTEM_AUDIO, ACTION_LEONIDA -> {
                 goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
                 val code = intent.getIntExtra(EXTRA_CODE, 0)
                 val data = getParcelable(intent)
@@ -52,7 +57,11 @@ class CastService : Service() {
                 if (data == null) { stopSelf(); return START_NOT_STICKY }
                 cleanup()
                 projection = mpm.getMediaProjection(code, data)
-                if (intent.action == ACTION_MIRROR) startMirror() else startSystemAudio()
+                when (intent.action) {
+                    ACTION_MIRROR -> startMirror()
+                    ACTION_LEONIDA -> startLeonida()
+                    else -> startSystemAudio()
+                }
             }
             ACTION_FILE_AUDIO -> {
                 goForeground(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
@@ -113,10 +122,10 @@ class CastService : Service() {
         }
     }
 
-    private fun startSystemAudio() {
-        val d = CastController.device ?: return
+    private fun startSystemAudio(target: AirPlayDevice? = null) {
+        val d = target ?: CastController.device ?: return
         val proj = projection ?: return
-        CastController.mode.value = CastController.Mode.SYSTEM_AUDIO
+        if (target == null) CastController.mode.value = CastController.Mode.SYSTEM_AUDIO
         job = CastController.scope.launch {
             try {
                 CastController.status.value = "Connecting audio to ${d.name}…"
@@ -154,10 +163,41 @@ class CastService : Service() {
                     }
                 }
             } catch (e: Exception) {
-                CastController.report(e)
-                cleanup(); stopSelf()
+                if (target != null) {
+                    // Leonida mode: keep the picture going even if the sound can't connect.
+                    CastController.leonidaStatus.value = "Screen is streaming, but sound to ${d.name} failed: ${e.message}"
+                } else {
+                    CastController.report(e)
+                    cleanup(); stopSelf()
+                }
             }
         }
+    }
+
+    /** Phone screen to LeonidaMenu's in-game phone (via the Leonida Web Server), sound to its AirPlay receiver. */
+    private fun startLeonida() {
+        val proj = projection ?: return
+        @Suppress("DEPRECATION")
+        val metrics = DisplayMetrics().also {
+            getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it)
+        }
+        CastController.mode.value = CastController.Mode.LEONIDA
+        try {
+            val s = LeonidaStreamer(proj, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
+                App.mediaServer.port, Build.MODEL ?: "Phone")
+            s.start()
+            leonida = s
+        } catch (e: Exception) {
+            CastController.report(e); cleanup(); stopSelf(); return
+        }
+        val speaker = CastController.leonidaSpeaker
+        val canRecord = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        CastController.leonidaStatus.value = when {
+            speaker != null && canRecord -> "Streaming the screen to the in-game phone, sound to ${speaker.name}"
+            speaker != null -> "Streaming the screen (allow \"record audio\" to send sound too)"
+            else -> "Streaming the screen to the in-game phone. Sound: turn on AirPlay in LeonidaMenu's Radio Menu"
+        }
+        if (speaker != null && canRecord) startSystemAudio(speaker)
     }
 
     private fun startFileAudio(uri: Uri) {
@@ -215,10 +255,12 @@ class CastService : Service() {
             CastController.scope.launch { runCatching { v?.stop() } }
         }
         encoder?.stop(); encoder = null
+        leonida?.stop(); leonida = null
         runCatching { projection?.stop() }; projection = null
         wifiLock?.let { if (it.isHeld) it.release() }; wifiLock = null
         val m = CastController.mode.value
-        if (m == CastController.Mode.MIRROR || m == CastController.Mode.SYSTEM_AUDIO || m == CastController.Mode.FILE_AUDIO) {
+        if (m == CastController.Mode.MIRROR || m == CastController.Mode.SYSTEM_AUDIO || m == CastController.Mode.FILE_AUDIO || m == CastController.Mode.LEONIDA) {
+            CastController.leonidaStatus.value = ""
             CastController.mode.value = CastController.Mode.NONE
         }
     }
@@ -239,6 +281,7 @@ class CastService : Service() {
         const val ACTION_MIRROR = "mirror"
         const val ACTION_SYSTEM_AUDIO = "system_audio"
         const val ACTION_FILE_AUDIO = "file_audio"
+        const val ACTION_LEONIDA = "leonida"
         private const val EXTRA_CODE = "code"
         private const val EXTRA_DATA = "data"
         private const val EXTRA_URI = "uri"

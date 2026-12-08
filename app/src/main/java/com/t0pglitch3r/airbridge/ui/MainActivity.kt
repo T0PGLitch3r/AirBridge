@@ -9,6 +9,14 @@ import android.view.View
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.google.android.material.button.MaterialButton
+import com.t0pglitch3r.airbridge.service.CastService
+import kotlinx.coroutines.launch
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -24,6 +32,18 @@ class MainActivity : AppCompatActivity() {
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    private val leonidaConsent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val data = r.data
+        if (r.resultCode == RESULT_OK && data != null) CastService.startProjection(this, CastService.ACTION_LEONIDA, r.resultCode, data)
+    }
+
+    // Sound goes to LeonidaMenu's AirPlay receiver, which needs the record-audio permission; the picture works either way.
+    private val micForLeonida = registerForActivityResult(ActivityResultContracts.RequestPermission()) { askLeonidaCapture() }
+
+    private fun askLeonidaCapture() {
+        leonidaConsent.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -35,6 +55,7 @@ class MainActivity : AppCompatActivity() {
         val progress = findViewById<ProgressBar>(R.id.progress)
 
         discovery = DeviceDiscovery(this) { devices ->
+            CastController.leonidaSpeaker = devices.firstOrNull { it.name.startsWith("LeonidaVI", ignoreCase = true) && it.raopPort != null }
             adapter.items = devices
             empty.visibility = if (devices.isEmpty()) View.VISIBLE else View.GONE
             subtitle.text = if (devices.isEmpty()) "Looking for AirPlay devices on your Wi-Fi…"
@@ -44,6 +65,29 @@ class MainActivity : AppCompatActivity() {
             if (adapter.items.isEmpty()) empty.visibility = View.VISIBLE
             progress.visibility = View.GONE
         }, 8000)
+
+        val leonidaBtn = findViewById<MaterialButton>(R.id.btnLeonida)
+        val leonidaStatus = findViewById<TextView>(R.id.leonidaStatus)
+        val leonidaHint = leonidaStatus.text
+        leonidaBtn.setOnClickListener {
+            if (CastController.mode.value == CastController.Mode.LEONIDA) CastController.stopLeonida()
+            else if (CastController.leonidaSpeaker != null &&
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+            ) micForLeonida.launch(Manifest.permission.RECORD_AUDIO)
+            else askLeonidaCapture()
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    CastController.mode.collect { m ->
+                        leonidaBtn.text = if (m == CastController.Mode.LEONIDA) "Stop streaming to the game" else "Stream to the in-game phone"
+                    }
+                }
+                launch {
+                    CastController.leonidaStatus.collect { leonidaStatus.text = it.ifEmpty { leonidaHint } }
+                }
+            }
+        }
 
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         handleShare(intent)
