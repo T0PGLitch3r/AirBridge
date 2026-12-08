@@ -55,6 +55,7 @@ class RaopClient(private val device: AirPlayDevice) : Closeable {
 
     fun start(volumePercent: Int) {
         val port = device.raopPort ?: throw IOException("${device.name} doesn't accept AirPlay audio")
+        RemoteControl.advertise() // so the speaker can pause / resume us (LeonidaMenu's auto pause)
         rtsp = ProtocolConnection(device.host, port, "RTSP/1.0").connect()
         CredentialStore.get(device.name)?.let { HapPairing.pairVerify(rtsp, it) }
 

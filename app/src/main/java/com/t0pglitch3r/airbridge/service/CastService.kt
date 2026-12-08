@@ -26,6 +26,7 @@ import android.content.pm.PackageManager
 import com.t0pglitch3r.airbridge.mirror.ScreenEncoder
 import com.t0pglitch3r.airbridge.raop.FilePcmDecoder
 import com.t0pglitch3r.airbridge.raop.RaopClient
+import com.t0pglitch3r.airbridge.raop.RemoteControl
 import com.t0pglitch3r.airbridge.raop.SystemAudioCapture
 import com.t0pglitch3r.airbridge.server.HlsStore
 import kotlinx.coroutines.Job
@@ -223,7 +224,11 @@ class CastService : Service() {
                 client.onError = { CastController.status.value = it }
                 client.start(CastController.volume)
                 CastController.status.value = "Playing on ${d.name}"
-                FilePcmDecoder.decode(this@CastService, uri, { !isActive }) { client.write(it) }
+                RemoteControl.filePaused = false
+                FilePcmDecoder.decode(this@CastService, uri, { !isActive }) { pcm ->
+                    while (RemoteControl.filePaused && isActive) Thread.sleep(100) // paused from the speaker
+                    client.write(pcm)
+                }
                 client.drain()
                 delay(2000) // let the speaker's buffer play out
                 CastController.status.value = "Finished"

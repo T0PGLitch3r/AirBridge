@@ -142,6 +142,12 @@ class MediaServer {
                     }
                     path == "/leonida" || path == "/leonida/" -> sendBytes(out, 200, "text/html; charset=utf-8",
                         leonidaPage().toByteArray(), head, extra = "Cache-Control: no-cache\r\n")
+                    path.startsWith("/ctrl-int/1/") -> { // AirPlay speaker -> phone: play / pause / next (DACP)
+                        val ok = com.t0pglitch3r.airbridge.raop.RemoteControl.handle(path.removePrefix("/ctrl-int/1/"), headers["active-remote"])
+                        out.write(("HTTP/1.1 ${if (ok) "204 No Content" else "403 Forbidden"}\r\nDAAP-Server: AirBridge/1.0\r\n" +
+                                "Content-Length: 0\r\nConnection: close\r\n\r\n").toByteArray())
+                        out.flush()
+                    }
                     path == "/leonida/input" -> {
                         leonidaInput(parts[1].substringAfter('?', ""))
                         sendBytes(out, 200, "text/plain", "ok".toByteArray(), head)
