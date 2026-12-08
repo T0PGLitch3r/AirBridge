@@ -24,10 +24,13 @@ object RemoteControl {
     @Volatile var filePaused = false
 
     private var registered: NsdManager.RegistrationListener? = null
+    private var responder: MdnsResponder? = null
+    private var multicastLock: android.net.wifi.WifiManager.MulticastLock? = null
 
     /** Announce the remote-control service on the network (once; it stays while the app runs). */
     @Synchronized
     fun advertise() {
+        startOwnResponder()
         if (registered != null) return
         val nsd = App.instance.getSystemService(NsdManager::class.java)
         val info = NsdServiceInfo().apply {
@@ -47,6 +50,24 @@ object RemoteControl {
         }
         registered = l
         runCatching { nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, l) }.onFailure { registered = null }
+    }
+
+    /**
+     * Our own answerer for the lookup. LeonidaMenu couldn't find the service through Android's advertiser
+     * ("dacp: iTunes_Ctrl_... not found" in airplay_rx.log), so AirBridge also replies to the query itself.
+     */
+    private fun startOwnResponder() {
+        val ip = App.localIpv4()?.let { runCatching { java.net.InetAddress.getByName(it).address }.getOrNull() } ?: return
+        responder?.let { it.setIp(ip); return }
+        runCatching {
+            val wifi = App.instance.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+            multicastLock = wifi.createMulticastLock("airbridge-dacp").apply { setReferenceCounted(false); acquire() }
+            val r = MdnsResponder("iTunes_Ctrl_$dacpId", "_dacp._tcp.local", "AirBridge-$dacpId.local", App.mediaServer.port,
+                linkedMapOf("txtvers" to "1", "Ver" to "131075", "DbId" to dacpId, "OSsi" to "0x1F5"), ip, 5353)
+            r.start()
+            responder = r
+            Log.i(TAG, "own mDNS responder for iTunes_Ctrl_$dacpId on port ${App.mediaServer.port}")
+        }.onFailure { Log.w(TAG, "own mDNS responder failed: ${it.message}") }
     }
 
     /** @return false if the command isn't for us (wrong Active-Remote). */
